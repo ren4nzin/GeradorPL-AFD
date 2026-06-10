@@ -1,0 +1,1 @@
+python gerar_ponto.py arquivo_afd.txt
