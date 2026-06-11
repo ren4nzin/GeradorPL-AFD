@@ -129,13 +129,30 @@ def style(cell, bg=None, fnt=None, align=C_AL):
     cell.border    = BORD
 
 
-def build_xlsx(company_name, cpf_to_name, by_cpf_date, output_path):
+def build_xlsx(company_name, cpf_to_name, by_cpf_date, output_path,
+                date_inicio=None, date_fim=None):
+    # ── Filtra por intervalo de datas ──────────────────────────────────────────
+    if date_inicio or date_fim:
+        filtered = defaultdict(lambda: defaultdict(list))
+        for cpf, days in by_cpf_date.items():
+            for d, times in days.items():
+                if date_inicio and d < date_inicio:
+                    continue
+                if date_fim and d > date_fim:
+                    continue
+                filtered[cpf][d] = times
+        by_cpf_date = filtered
+
     all_dates = sorted({d for emp in by_cpf_date.values() for d in emp})
     if not all_dates:
-        print("Nenhum registro encontrado no arquivo.")
+        print("Nenhum registro encontrado no período selecionado.")
         sys.exit(1)
 
-    sorted_cpfs = sorted(by_cpf_date.keys(), key=lambda c: cpf_to_name.get(c, c))
+    # ── Ignora colaboradores sem nenhum registro no período ────────────────────
+    sorted_cpfs = sorted(
+        (cpf for cpf, days in by_cpf_date.items() if days),
+        key=lambda c: cpf_to_name.get(c, c)
+    )
     ncols = 1 + len(all_dates)
 
     wb = Workbook()
@@ -229,6 +246,14 @@ def main():
         "--output", "-o",
         help="Caminho de saída do .xlsx (padrão: mesmo nome do AFD com extensão .xlsx)"
     )
+    parser.add_argument(
+        "--inicio", "-i",
+        help="Data inicial do filtro, formato DD/MM/AAAA (ex: 01/06/2026)"
+    )
+    parser.add_argument(
+        "--fim", "-f",
+        help="Data final do filtro, formato DD/MM/AAAA (ex: 10/06/2026)"
+    )
     args = parser.parse_args()
 
     afd_path = Path(args.afd)
@@ -238,13 +263,34 @@ def main():
 
     output_path = args.output or afd_path.with_suffix(".xlsx")
 
+    def parse_date_arg(s, label):
+        if not s:
+            return None
+        try:
+            return datetime.strptime(s, "%d/%m/%Y").date()
+        except ValueError:
+            print(f"Data {label} inválida: '{s}'. Use o formato DD/MM/AAAA.")
+            sys.exit(1)
+
+    date_inicio = parse_date_arg(args.inicio, "inicial")
+    date_fim    = parse_date_arg(args.fim, "final")
+    if date_inicio and date_fim and date_inicio > date_fim:
+        print("A data inicial não pode ser maior que a data final.")
+        sys.exit(1)
+
     print(f"Lendo: {afd_path}")
     company, cpf_to_name, by_cpf_date = parse_afd(str(afd_path))
     print(f"Empresa detectada: {company}")
     print(f"Colaboradores encontrados: {len(cpf_to_name)}")
 
+    if date_inicio or date_fim:
+        ini = date_inicio.strftime('%d/%m/%Y') if date_inicio else "início"
+        fim = date_fim.strftime('%d/%m/%Y') if date_fim else "fim"
+        print(f"Filtrando período: {ini} a {fim}")
+
     print(f"Gerando planilha...")
-    n_emp, n_dates = build_xlsx(company, cpf_to_name, by_cpf_date, str(output_path))
+    n_emp, n_dates = build_xlsx(company, cpf_to_name, by_cpf_date, str(output_path),
+                                 date_inicio, date_fim)
 
     print(f"\n✅ Planilha gerada com sucesso!")
     print(f"   📄 Arquivo : {output_path}")
